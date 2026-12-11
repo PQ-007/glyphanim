@@ -1,0 +1,3 @@
+# renders: copy the finished ones wherever they are used
+out/
+__pycache__/
