@@ -68,3 +68,8 @@ Rules that keep the loop seamless:
 
 Changing the word: edit `WORD` / `STREAM` in the scene. Any character in
 `font.py` works, and lowercase is upper-cased.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The motion clips in `motions/` come from the CMU
+Motion Capture Database, which may be used freely (see `motions/README.md`).
