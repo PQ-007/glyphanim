@@ -1,5 +1,10 @@
 # glyphanim
 
+<p align="center">
+  <img src="docs/sandbag.gif" width="540" alt="A boxer made of the word ЧИ works a hanging heavy bag, also made of ЧИ, drawn in small pixel glyphs in magenta, white, cyan and green">
+</p>
+<p align="center"><sub><code>python3 sandbag.py --gif</code>: recorded boxing footwork (CMU 14_03), a bag that swings when punches land</sub></p>
+
 Animated glyph-art loops: a 3D scene drawn as a grid of pixel glyphs in four
 flat colours, its bodies filled with words, with contour strokes, white
 marker clusters, text ribbons laid in true perspective and tumbling glyph
@@ -42,6 +47,7 @@ shared pieces: `Motion`, `Body`, `Material`, `FigureScene`, two-bone IK):
 | `sisyphus.py` | a figure pushing a boulder up a slope that slides back under them; ДАХИН ("again") turns round the boulder |
 | `reader.py` | a seated reader; НОМ ("book") flows from the book into the face and ИНТЕРНЕТ+ХИЙМЭЛ ОЮУН spirals out of the back of the head |
 | `balance.py` | tai chi, filled with ТЭНЦЭЛ; each hand trails its half of арга билиг as a ribbon along the path it just took |
+| `sandbag.py` | a boxer with real footwork works a heavy bag, both made of ЧИ; the bag hangs where the most punches land and swings as a pendulum pushed by the fists, simulated until the swing repeats so the loop is seamless |
 
 Their clips are fetched on first run into `motions/cache/`.
 
