@@ -120,7 +120,7 @@ class Head:
     tmax = 7.5  # the camera is 5.2 from the bust; nothing lies beyond
     link_dist = 0.06
 
-    def __init__(self, n_frames=72, fps=15, rows=45, cols=60):
+    def __init__(self, n_frames=72, fps=15, rows=54, cols=54):
         self.n_frames, self.fps = n_frames, fps
         self.rows, self.cols = rows, cols
         self.n_slots = 380
@@ -314,7 +314,7 @@ def main():
     ap.add_argument("--name", default="head")
     ap.add_argument("--frames", type=int, default=72)
     ap.add_argument("--fps", type=int, default=15)
-    ap.add_argument("--scale", type=int, default=3, help="screen pixels per font pixel")
+    ap.add_argument("--scale", type=int, default=2, help="screen pixels per font pixel")
     ap.add_argument("--gif", action="store_true")
     ap.add_argument("--preview", help="write a contact sheet here")
     ap.add_argument("--jobs", type=int, help="worker processes (default: one per core)")

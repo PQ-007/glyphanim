@@ -81,7 +81,7 @@ class Dancer:
     tmax = 9.0
     link_dist = 0.0
 
-    def __init__(self, bvh, fps=20, rows=45, cols=60, loop_lengths=(60, 72, 84, 96)):
+    def __init__(self, bvh, fps=20, rows=54, cols=54, loop_lengths=(60, 72, 84, 96)):
         sk = mocap.load_bvh(bvh)
         pos, ends = mocap.forward(sk)
         names = list(sk.names) + [f"{n}.end" for n in ends]
@@ -230,7 +230,7 @@ def main():
     ap.add_argument("--out", default=os.path.join(here, "out"))
     ap.add_argument("--name", default="dancer")
     ap.add_argument("--fps", type=int, default=20)
-    ap.add_argument("--scale", type=int, default=3)
+    ap.add_argument("--scale", type=int, default=2)
     ap.add_argument("--gif", action="store_true")
     ap.add_argument("--preview")
     ap.add_argument("--jobs", type=int)

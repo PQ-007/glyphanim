@@ -4,8 +4,9 @@ A scene is a signed-distance field. Each frame it is ray-marched at the
 resolution of the character grid (a few rays per cell), which gives every cell
 its coverage, depth, normal, lighting and material. The scene's `style` turns
 that into a glyph and a colour per cell; the engine then adds contour lines,
-white marker clusters and free-floating tumbling glyph particles, and writes a
-seamless loop.
+white marker clusters, text ribbons (glyphs laid on 3D quads and drawn in true
+perspective, depth-tested against the grid) and free-floating tumbling glyph
+particles, and writes a seamless loop.
 
 Everything is a pure function of the frame number modulo the loop length —
 particles included — so the first and last frames meet exactly.
@@ -20,7 +21,8 @@ from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 from PIL import Image, ImageDraw
 
-from font import ATLAS, CELL_H, CELL_W, bitmap, gid
+import font as F
+from font import bitmap, gid
 
 PALETTE = {
     "white": (252, 252, 252),
@@ -150,8 +152,9 @@ def word_stream(mask, tokens, frame, n_frames, salt, jitter=0.14):
     tok = np.asarray([gid(t) for t in tokens])
     ids = tok[k]
     # Now and then a token slips: a repeat, a skip, a stray block.
-    slip = boil(frame, n_frames, mask.shape, salt + 1)
-    ids = np.where(slip < jitter, tok[(k + 1 + (slip * 97).astype(int) % (len(tokens) - 1)) % len(tokens)], ids)
+    if len(tokens) > 1:
+        slip = boil(frame, n_frames, mask.shape, salt + 1)
+        ids = np.where(slip < jitter, tok[(k + 1 + (slip * 97).astype(int) % (len(tokens) - 1)) % len(tokens)], ids)
     return np.where(mask, ids, -1)
 
 
@@ -170,7 +173,7 @@ def sample_cells(scene, cam, rows, cols, ss):
     py = (np.arange(H) + 0.5) / H
     px = (np.arange(W) + 0.5) / W
     # The grid is CELL_W:CELL_H per cell; screen space is the image's aspect.
-    img_w, img_h = cols * CELL_W, rows * CELL_H
+    img_w, img_h = cols * F.CELL_W, rows * F.CELL_H
     aspect = img_w / img_h
     sx = (px * 2 - 1)[None, :].repeat(H, 0) * aspect
     sy = (1 - py * 2)[:, None].repeat(W, 1)
@@ -216,11 +219,12 @@ def sample_cells(scene, cam, rows, cols, ss):
 # ── particles ────────────────────────────────────────────────────────────────
 
 class Particle:
-    __slots__ = ("pos", "ch", "size", "angle", "squash", "color", "depth", "link")
+    __slots__ = ("pos", "ch", "size", "angle", "squash", "color", "depth", "link", "absorb")
 
-    def __init__(self, pos, ch, size, angle, squash, color, link=False):
+    def __init__(self, pos, ch, size, angle, squash, color, link=False, absorb=False):
         self.pos, self.ch, self.size = pos, ch, size
         self.angle, self.squash, self.color, self.link = angle, squash, color, link
+        self.absorb = absorb  # vanishes on touching the body, whatever the depth
         self.depth = None
 
 
@@ -238,7 +242,7 @@ def particle_clock(i, frame, n_frames, periods):
 
 def draw_particle(img, p, scale):
     bm = bitmap(p.ch)
-    px = max(1, int(round(p.size * scale)))
+    px = max(1, int(round(p.size * scale * 1.05)))
     a = np.kron(bm.astype(np.uint8) * 255, np.ones((px, px), np.uint8))
     g = Image.fromarray(a, "L")
     if p.squash < 0.97:
@@ -251,15 +255,143 @@ def draw_particle(img, p, scale):
 
 # ── the frame ────────────────────────────────────────────────────────────────
 
-def compose(glyph, color, scale):
-    """Glyph ids (-1 = empty) and colours per cell -> RGB image."""
+def compose_base(glyph, color):
+    """Glyph ids (-1 = empty) and colours per cell -> RGB array at one pixel
+    per font pixel."""
     rows, cols = glyph.shape
-    bits = ATLAS[np.maximum(glyph, 0)] & (glyph >= 0)[..., None, None]
+    bits = F.ATLAS[np.maximum(glyph, 0)] & (glyph >= 0)[..., None, None]
     rgb = bits[..., None] * color[:, :, None, None, :].astype(np.uint8)
-    rgb = rgb.transpose(0, 2, 1, 3, 4).reshape(rows * CELL_H, cols * CELL_W, 3)
+    return np.ascontiguousarray(rgb.transpose(0, 2, 1, 3, 4).reshape(rows * F.CELL_H, cols * F.CELL_W, 3))
+
+
+def upscale(rgb, scale):
     if scale > 1:
         rgb = rgb.repeat(scale, 0).repeat(scale, 1)
     return Image.fromarray(np.ascontiguousarray(rgb), "RGB")
+
+
+def compose(glyph, color, scale):
+    return upscale(compose_base(glyph, color), scale)
+
+
+# ── text ribbons ─────────────────────────────────────────────────────────────
+
+class Quad:
+    """One glyph on a 3D quad: centre `c`, half-extent vectors `r` (along
+    the reading direction) and `u` (up the letter), all world-space."""
+    __slots__ = ("ch", "c", "r", "u", "color", "depth")
+
+    def __init__(self, ch, c, r, u, color):
+        self.ch, self.c, self.r, self.u, self.color = ch, c, r, u, color
+        self.depth = None
+
+
+def _homography(src, dst):
+    """3x3 H with H @ (x, y, 1) ~ dst for the four src -> dst corners."""
+    A = []
+    for (x, y), (X, Y) in zip(src, dst):
+        A.append([x, y, 1, 0, 0, 0, -X * x, -X * y, -X])
+        A.append([0, 0, 0, x, y, 1, -Y * x, -Y * y, -Y])
+    _, _, vt = np.linalg.svd(np.asarray(A, float))
+    return vt[-1].reshape(3, 3)
+
+
+def draw_quads(base, quads, to_base, cells, frame_depth_pad=0.02, min_aspect=0.3):
+    """Rasterise glyph quads into the base image, far to near. Each pixel
+    maps back through the quad's homography into the glyph's own 10x10
+    bitmap (nearest), so letters foreshorten, shear and mirror when seen
+    from behind. A pixel is hidden where a body cell sits in front."""
+    H0, W0, _ = base.shape
+    if not quads:
+        return
+    corners = np.array([[q.c - q.r + q.u, q.c + q.r + q.u, q.c + q.r - q.u, q.c - q.r - q.u] for q in quads])
+    X, Y, Z = to_base(corners.reshape(-1, 3))
+    X, Y, Z = X.reshape(-1, 4), Y.reshape(-1, 4), Z.reshape(-1, 4)
+    zc = Z.mean(1)
+    cell_depth = np.where(np.isfinite(cells.depth), cells.depth, np.inf)
+    gl = np.array([[0, 0], [F.CELL_W, 0], [F.CELL_W, F.CELL_H], [0, F.CELL_H]], float)
+    for k in np.argsort(-zc):
+        if (Z[k] <= 0.05).any():
+            continue
+        # A letter seen edge-on is a sliver; a run of them is scribble.
+        wid = math.hypot(X[k, 1] - X[k, 0], Y[k, 1] - Y[k, 0]) + math.hypot(X[k, 2] - X[k, 3], Y[k, 2] - Y[k, 3])
+        hgt = math.hypot(X[k, 3] - X[k, 0], Y[k, 3] - Y[k, 0]) + math.hypot(X[k, 2] - X[k, 1], Y[k, 2] - Y[k, 1])
+        if wid < min_aspect * hgt or hgt < min_aspect * wid:
+            continue
+        x0, x1 = int(max(0, np.floor(X[k].min()))), int(min(W0, np.ceil(X[k].max()) + 1))
+        y0, y1 = int(max(0, np.floor(Y[k].min()))), int(min(H0, np.ceil(Y[k].max()) + 1))
+        if x1 - x0 < 1 or y1 - y0 < 1 or (x1 - x0) * (y1 - y0) > 40000:
+            continue
+        Hm = _homography(np.stack([X[k], Y[k]], 1), gl)
+        yy, xx = np.mgrid[y0:y1, x0:x1] + 0.5
+        w = Hm[2, 0] * xx + Hm[2, 1] * yy + Hm[2, 2]
+        u = (Hm[0, 0] * xx + Hm[0, 1] * yy + Hm[0, 2]) / w
+        v = (Hm[1, 0] * xx + Hm[1, 1] * yy + Hm[1, 2]) / w
+        ok = (u >= 0) & (u < F.CELL_W) & (v >= 0) & (v < F.CELL_H)
+        bm = bitmap(quads[k].ch)
+        on = np.zeros_like(ok)
+        on[ok] = bm[v[ok].astype(int), u[ok].astype(int)]
+        # occlusion by the body grid
+        cr, cc = (yy.astype(int) // F.CELL_H), (xx.astype(int) // F.CELL_W)
+        on &= ~(cell_depth[cr, cc] + frame_depth_pad < zc[k])
+        base[y0:y1, x0:x1][on] = quads[k].color
+
+
+def _rotate(v, axis, ang):
+    """Rodrigues: rotate v about unit `axis` by `ang`."""
+    c, s = math.cos(ang), math.sin(ang)
+    return v * c + np.cross(axis, v) * s + axis * (axis @ v) * (1 - c)
+
+
+def ribbon(curve, text, height, frame, n_frames, color, laps=1, up=None, closed=False,
+           spacing=0.82, colors=None, twist=0.0, scale=None, reps=None):
+    """Lay `text` along a 3D polyline `curve` (K, 3), letters `height` tall,
+    scrolling `laps` whole passes of the text per loop (loop-safe). `up`
+    (K, 3) gives the across direction per point (default: world up made
+    perpendicular); `twist` turns it about the curve, radians over the whole
+    length; `scale(f)` (f = 0..1 along the curve) sizes the letters.
+    `colors` optionally cycles a colour per word repeat. Returns Quads."""
+    curve = np.asarray(curve, float)
+    seg = np.linalg.norm(np.diff(curve, axis=0), axis=1)
+    s = np.concatenate([[0], np.cumsum(seg)])
+    L = s[-1]
+    adv = height * spacing
+    n = len(text)
+    if closed:  # fit a whole number of text repeats round the loop
+        reps = reps or max(1, int(round(L / (adv * n))))
+        adv = L / (reps * n)
+    phase = (frame / n_frames) * laps * n * adv
+    k0 = int(np.floor((-phase) / adv)) - 1
+    k1 = int(np.ceil((L - phase) / adv)) + 1
+    out = []
+    for k in range(k0, k1):
+        at = k * adv + phase
+        if closed:
+            at %= L
+        elif at < 0 or at > L:
+            continue
+        i = int(np.clip(np.searchsorted(s, at) - 1, 0, len(seg) - 1))
+        f = (at - s[i]) / max(seg[i], 1e-9)
+        c = curve[i] * (1 - f) + curve[i + 1] * f
+        t = curve[i + 1] - curve[i]
+        t = t / (np.linalg.norm(t) + 1e-12)
+        if up is not None:
+            a = np.asarray(up[i]) * (1 - f) + np.asarray(up[i + 1]) * f
+        else:
+            a = np.array([0.0, 1.0, 0.0])
+        a = a - (a @ t) * t
+        a = a / (np.linalg.norm(a) + 1e-12)
+        if twist:
+            a = _rotate(a, t, twist * at / L)
+        g = 1.0 if scale is None else float(scale(at / L))
+        if g <= 0.05:
+            continue
+        ch = text[k % n]
+        if ch == " ":
+            continue
+        col = color if colors is None else colors[(k // n) % len(colors)]
+        out.append(Quad(ch, c, t * height / 2 * 0.98 * g, a * height / 2 * g, col))
+    return out
 
 
 def render_frame(scene, frame, rows, cols, scale, ss=3):
@@ -267,22 +399,34 @@ def render_frame(scene, frame, rows, cols, scale, ss=3):
     cells = sample_cells(scene, cam, rows, cols, ss)
     glyph, color = scene.style(cells, frame)
     glyph, color = scene.decorate(cells, glyph, color, frame)
-    img = compose(glyph, color, scale)
+    base = compose_base(glyph, color)
+    aspect = (cols * F.CELL_W) / (rows * F.CELL_H)
+    H0, W0, _ = base.shape
+
+    def to_base(points):
+        sx, sy, z = cam.project(np.asarray(points, float))
+        return (sx / aspect * 0.5 + 0.5) * W0, (0.5 - sy * 0.5) * H0, z
+
+    if hasattr(scene, "ribbons"):
+        draw_quads(base, scene.ribbons(frame), to_base, cells)
+    img = upscale(base, scale)
 
     W, H = img.size
-    cw, ch = CELL_W * scale, CELL_H * scale
+    cw, ch = F.CELL_W * scale, F.CELL_H * scale
+
+    def to_px(points):
+        sx, sy, z = cam.project(np.asarray(points, float))
+        return (sx / aspect * 0.5 + 0.5) * W, (0.5 - sy * 0.5) * H, z
+
     parts = scene.particles(frame)
     if parts:
-        P = np.array([p.pos for p in parts], float)
-        sx, sy, z = cam.project(P)
-        aspect = (cols * CELL_W) / (rows * CELL_H)
-        X = (sx / aspect * 0.5 + 0.5) * W
-        Y = (0.5 - sy * 0.5) * H
+        X, Y, z = to_px([p.pos for p in parts])
         keep = []
         for p, x, y, zz in zip(parts, X, Y, z):
             r, c = int(y // ch), int(x // cw)
-            if 0 <= r < rows and 0 <= c < cols and zz > cells.depth[r, c] + 0.02:
-                continue  # behind the body
+            inside = 0 <= r < rows and 0 <= c < cols
+            if inside and (zz > cells.depth[r, c] + 0.02 or (p.absorb and np.isfinite(cells.depth[r, c]))):
+                continue  # behind the body, or soaked into it
             p.pos, p.depth = (x, y), zz
             keep.append(p)
         draw = ImageDraw.Draw(img)
@@ -295,19 +439,24 @@ def render_frame(scene, frame, rows, cols, scale, ss=3):
                     draw.line([a.pos, b.pos], fill=scene.link_color(a, b), width=max(1, scale - 1))
         for p in sorted(keep, key=lambda p: -p.depth):
             draw_particle(img, p, scale)
+    if hasattr(scene, "overlay"):
+        scene.overlay(img, to_px, cells, scale)
     return img
 
 
 _worker = {}
 
 
-def _init_worker(scene, rows, cols, scale):
+def _init_worker(scene, rows, cols, scale, glyphs=None):
+    if glyphs and glyphs != F.PRESET:
+        F.use(glyphs)
     _worker.update(scene=scene, rows=rows, cols=cols, scale=scale)
 
 
 def _render_bytes(frame):
     w = _worker
-    return render_frame(w["scene"], frame, w["rows"], w["cols"], w["scale"]).tobytes()
+    return render_frame(w["scene"], frame, w["rows"], w["cols"], w["scale"],
+                        ss=getattr(w["scene"], "ss", 3)).tobytes()
 
 
 def _ffmpeg_in(W, H, fps):
@@ -322,7 +471,7 @@ def render(scene, out_base, rows, cols, scale, fps, preview=None, gif=False, fra
     n = scene.n_frames
     frames = list(frames if frames is not None else range(n))
     jobs = max(1, min(jobs or os.cpu_count() or 1, len(frames)))
-    W, H = cols * CELL_W * scale, rows * CELL_H * scale
+    W, H = cols * F.CELL_W * scale, rows * F.CELL_H * scale
     mp4 = out_base + ".mp4"
     os.makedirs(os.path.dirname(mp4) or ".", exist_ok=True)
     sinks = [subprocess.Popen(
@@ -348,7 +497,7 @@ def render(scene, out_base, rows, cols, scale, fps, preview=None, gif=False, fra
         pool = None
     else:
         pool = ProcessPoolExecutor(max_workers=jobs, initializer=_init_worker,
-                                   initargs=(scene, rows, cols, scale))
+                                   initargs=(scene, rows, cols, scale, F.PRESET))
         results = pool.map(_render_bytes, frames)
 
     sheet = []
@@ -454,7 +603,7 @@ def markers(glyph, color, anchors, frame, n_frames, extra=(), white=PALETTE["whi
 
 def to_cell(cam, p, rows, cols):
     sx, sy, _ = cam.project(np.asarray(p, float)[None])
-    aspect = (cols * CELL_W) / (rows * CELL_H)
+    aspect = (cols * F.CELL_W) / (rows * F.CELL_H)
     x = (sx[0] / aspect * 0.5 + 0.5) * cols
     y = (0.5 - sy[0] * 0.5) * rows
     return int(y), int(x)
