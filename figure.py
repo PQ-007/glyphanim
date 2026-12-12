@@ -210,6 +210,8 @@ class Material:
 class FigureScene:
     rows, cols = 54, 54
     link_dist = 0.0
+    density = 0.0   # added to every material's share of solid ■ cells
+    backing = 0.0   # 0..1: fill body cells with this much of their colour
     light = E._norm(np.array([-0.5, 0.55, 0.65]))
 
     # subclasses set: n_frames, fps, materials {part: Material}, bodies [Body]
@@ -265,6 +267,7 @@ class FigureScene:
         n2 = E.boil(frame, N, shape, 2)
         glyph = np.full(shape, -1)
         color = np.zeros(shape + (3,), np.uint8)
+        back = np.zeros(shape + (3,), np.uint8) if self.backing else None
         for pid, m in self.materials.items():
             on = filled & (cells.part == pid)
             if not on.any():
@@ -281,7 +284,7 @@ class FigureScene:
                 else:
                     glyph = np.where(txt, E.word_stream(txt, m.text_tokens, frame, N, salt=pid * 7 + 9), glyph)
                 lit, mid, dark = lit & ~txt, mid & ~txt, dark & ~txt
-            block = lit & (n1 < m.block)
+            block = lit & (n1 < m.block + self.density)
             letters = (lit | mid) & ~block
             if m.mid is not None:  # optional: mid-lit cells as one plain glyph
                 letters = (lit & ~block) | (mid & (n1 < 0.6))
@@ -290,12 +293,16 @@ class FigureScene:
             glyph = np.where(letters, E.word_stream(letters, m.tokens, frame, N, salt=pid * 7 + 4,
                                                     jitter=0.03), glyph)
             d0, d1, d2 = (gid(x) for x in m.dark)
-            glyph = np.where(dark, np.where(n2 < 0.5, d0, np.where(n2 < 0.85, d1, d2)), glyph)
+            k0, k1 = 0.5 + self.density, 0.85 + self.density / 2   # denser: more d0
+            glyph = np.where(dark, np.where(n2 < k0, d0, np.where(n2 < k1, d1, d2)), glyph)
             color[on] = m.color
+            if back is not None:
+                back[on] = (np.asarray(m.color) * self.backing * np.where(dark[on], 0.6, 1.0)[:, None]).astype(np.uint8)
             if m.text_color is not None:
                 color[txt] = m.text_color
             if m.hot:
                 color[on & (cells.shade > 0.8) & (n2 > 1 - m.hot)] = C["white"]
+        self.back = back
         return glyph, color
 
     def decorate(self, cells, glyph, color, frame):

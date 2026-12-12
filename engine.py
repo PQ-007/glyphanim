@@ -19,7 +19,7 @@ import time
 from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 import font as F
 from font import bitmap, gid
@@ -255,12 +255,15 @@ def draw_particle(img, p, scale):
 
 # ── the frame ────────────────────────────────────────────────────────────────
 
-def compose_base(glyph, color):
+def compose_base(glyph, color, back=None):
     """Glyph ids (-1 = empty) and colours per cell -> RGB array at one pixel
-    per font pixel."""
+    per font pixel. `back` (rows x cols x 3), if given, fills each cell's
+    empty pixels, so a shape reads as a solid colour under its letters."""
     rows, cols = glyph.shape
     bits = F.ATLAS[np.maximum(glyph, 0)] & (glyph >= 0)[..., None, None]
     rgb = bits[..., None] * color[:, :, None, None, :].astype(np.uint8)
+    if back is not None:
+        rgb = np.where(bits[..., None], rgb, back[:, :, None, None, :].astype(np.uint8))
     return np.ascontiguousarray(rgb.transpose(0, 2, 1, 3, 4).reshape(rows * F.CELL_H, cols * F.CELL_W, 3))
 
 
@@ -399,7 +402,7 @@ def render_frame(scene, frame, rows, cols, scale, ss=3):
     cells = sample_cells(scene, cam, rows, cols, ss)
     glyph, color = scene.style(cells, frame)
     glyph, color = scene.decorate(cells, glyph, color, frame)
-    base = compose_base(glyph, color)
+    base = compose_base(glyph, color, getattr(scene, "back", None))
     aspect = (cols * F.CELL_W) / (rows * F.CELL_H)
     H0, W0, _ = base.shape
 
@@ -407,7 +410,7 @@ def render_frame(scene, frame, rows, cols, scale, ss=3):
         sx, sy, z = cam.project(np.asarray(points, float))
         return (sx / aspect * 0.5 + 0.5) * W0, (0.5 - sy * 0.5) * H0, z
 
-    if hasattr(scene, "ribbons"):
+    if hasattr(scene, "ribbons") and getattr(scene, "use_ribbons", True):
         draw_quads(base, scene.ribbons(frame), to_base, cells)
     img = upscale(base, scale)
 
@@ -441,7 +444,19 @@ def render_frame(scene, frame, rows, cols, scale, ss=3):
             draw_particle(img, p, scale)
     if hasattr(scene, "overlay"):
         scene.overlay(img, to_px, cells, scale)
+    if getattr(scene, "glow", 0):
+        img = glow(img, scene.glow, scale)
     return img
+
+
+def glow(img, amount, scale):
+    """Bloom: a tight halo and a wide haze of each glyph's own colour, added
+    back on top, so lit text looks like light on black."""
+    a = np.asarray(img, np.float32)
+    tight = np.asarray(img.filter(ImageFilter.GaussianBlur(2.5 * scale)), np.float32)
+    wide = np.asarray(img.filter(ImageFilter.GaussianBlur(9 * scale)), np.float32)
+    out = a + amount * (1.1 * tight + 1.6 * wide)
+    return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8))
 
 
 _worker = {}

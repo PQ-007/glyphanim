@@ -48,6 +48,8 @@ shared pieces: `Motion`, `Body`, `Material`, `FigureScene`, two-bone IK):
 | `reader.py` | a seated reader; НОМ ("book") flows from the book into the face and ИНТЕРНЕТ+ХИЙМЭЛ ОЮУН spirals out of the back of the head |
 | `balance.py` | tai chi, filled with ТЭНЦЭЛ; each hand trails its half of арга билиг as a ribbon along the path it just took |
 | `sandbag.py` | a boxer with real footwork works a heavy bag, both made of ЧИ; the bag hangs where the most punches land and swings as a pendulum pushed by the fists, simulated until the swing repeats so the loop is seamless |
+| `wizard.py` | a figure casts a spell; sparks leave the hands and build a turning icosahedron of БҮТЭЭ ("build"); the caster is ШИДТЭН ("wizard") |
+| `more.py` | a runner chases a bait (green) dangling from a rod strapped to their own back, filled with ИЛҮҮ ("more"); things stream past behind them |
 
 Their clips are fetched on first run into `motions/cache/`.
 
@@ -118,6 +120,7 @@ coverVideo: cover_mp4/mp4/<name>.mp4
 | `mocap.py` | BVH reader, forward kinematics, loop search, seam blend, and the CMU clip downloader |
 | `figure.py` | mocap figures as distance fields, word-filled materials, and the base scene the idea pieces and `make.py` build on |
 | `make.py` | prompt → clip search → figure render |
+| `cover.py` | renders the idea pieces as 16:9 cards (mp4 + webp poster + GIF preview): auto-frames each subject, drops ribbons, and fills shapes denser (`DENSITY`, `BACKING`, optional `GLOW`) |
 | `dancer.py` | mocap-driven figure: tapered limbs on the skeleton, coloured by part; hands and feet shed glyphs when they move fast |
 | `head.py` | a procedural scene: the distance field, how light maps to glyphs and colours, where markers sit, and how particles are born and move |
 

@@ -66,8 +66,8 @@ class Sisyphus(FigureScene):
             1: Material(C["white"], list("ТҮЛХ") + ["■"]),
             2: Material(C["magenta"], list("ТҮЛХ") + ["■"]),
             3: Material(C["magenta"], list("ТҮЛХ") + ["■"]),
-            P_BOULDER: Material(C["green"], list("ДАХИН") + ["■"], block=0.15,
-                                text_tokens=list("ҮР ДҮН "), anchored=True, text_color=C["white"]),
+            # The result: one word; it turns with the rock, so the roll shows.
+            P_BOULDER: Material(C["green"], list("ҮРДҮН") + ["■"], block=0.12, anchored=True),
             P_GROUND: Material(C["cyan"], ["·"], block=0.0, mid="·", dark=("·", " ", " "),
                                text_tokens=GROUND_TOKENS, anchored=True),
         }
@@ -138,11 +138,7 @@ class Sisyphus(FigureScene):
         if on_b.any():
             q = (p[on_b] - self.C) @ rot_z(self.roll)   # into the boulder's turning frame
             ang = np.arctan2(q[:, 1], q[:, 0])
-            k = (ang + math.pi) / TAU * 4 * SYMMETRY       # spokes of text on the face
-            r = np.hypot(q[:, 0], q[:, 1]) / self.R
-            spoke = (k - np.floor(k)) < 0.5
-            text[on_b] = spoke & (r > 0.3) & (r < 0.92)
-            tok[on_b] = np.floor(r * 9) + np.floor(k) * 3   # letters run outward along a spoke
+
         on_g = part == P_GROUND
         if on_g.any():
             along = (p[on_g, 0] - self.hips[0]) / math.cos(SLOPE) + self.scroll

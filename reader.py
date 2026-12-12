@@ -24,7 +24,7 @@ WORD = "НОМ"
 LETTERS = "НОМАБВГДЕЖЗИКЛӨПРСТҮФХЦЧШЭЮЯ"
 BITS = ["0", "1", "0", "1", "#", "+", "■", "▪", "×"]
 
-BOOK_W, BOOK_H, BOOK_V = 0.2, 0.15, 0.3   # half-width per page, half-height, V tilt
+BOOK_W, BOOK_H, BOOK_V = 0.24, 0.18, 0.3   # half-width per page, half-height, V tilt
 
 
 def norm(v):
@@ -48,7 +48,7 @@ class Reader(FigureScene):
             P_BOOK: Material(C["cyan"], ["·"], block=0.0, mid="·", dark=("·", "·", " "),
                              text_tokens=list(WORD) + list("АБВГ"), text_color=C["white"]),
             P_COVER: Material(C["cyan"], ["■", "▪"], block=0.7),
-            P_STOOL: Material(C["green"], ["+"], block=0.0, mid="+", dark=("·", "+", ":")),
+            P_STOOL: Material(C["green"], ["·"], block=0.0, mid="·", dark=("·", " ", " ")),
         }
         hips = m["Hips"]
         self.seat = np.array([hips[:, 0].mean() - 0.04, hips[:, 1].min() - 0.13, hips[:, 2].mean()])
@@ -117,7 +117,8 @@ class Reader(FigureScene):
         j = self.m.j
         out = []
         periods = tuple(p for p in (12, 15, 20, 21, 24, 28, 30, 36, 42) if N % p == 0)
-        for i in range(56, self.n_slots):  # letters travel on the ribbon now
+        # With ribbons on, the letters travel on the НОМ ribbon instead.
+        for i in range(56 if getattr(self, "use_ribbons", True) else 0, self.n_slots):
             age, period, seed = E.particle_clock(i, frame, N, periods=periods)
             rng = np.random.default_rng(seed)
             birth = (frame - age) % N
