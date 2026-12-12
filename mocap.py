@@ -4,6 +4,8 @@ Positions come out in metres, y up (CMU's BVH units are ~5.6 cm).
 """
 
 import math
+import os
+import urllib.request
 
 import numpy as np
 
@@ -157,3 +159,35 @@ def make_loop(pos, start, length, blend):
         w = 0.5 - 0.5 * math.cos(math.pi * (k + 1) / (blend + 1))
         out[k] = seg[length + k] * (1 - w) + seg[k] * w
     return out
+
+
+# ── the CMU library ──────────────────────────────────────────────────────────
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+MOTIONS = os.path.join(HERE, "motions")
+CACHE = os.path.join(MOTIONS, "cache")          # downloads; not committed
+MIRROR = "https://raw.githubusercontent.com/meshula/cmu-mocap/master"
+
+
+def fetch(url, path):
+    """Download `url` to `path` once; later calls reuse the file."""
+    if not os.path.exists(path):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        req = urllib.request.Request(url, headers={"User-Agent": "glyphanim"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            data = r.read()
+        tmp = path + ".part"
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+    return path
+
+
+def motion_file(clip):
+    """Path to CMU clip `clip` (e.g. "15_11"): motions/<clip>.bvh if it is in
+    the repo, else motions/cache/<clip>.bvh, downloaded on first use."""
+    local = os.path.join(MOTIONS, f"{clip}.bvh")
+    if os.path.exists(local):
+        return local
+    subject = int(clip.split("_")[0])
+    return fetch(f"{MIRROR}/data/{subject:03d}/{clip}.bvh", os.path.join(CACHE, f"{clip}.bvh"))
