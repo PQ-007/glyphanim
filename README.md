@@ -1,9 +1,10 @@
 # glyphanim
 
-Animated glyph-art loops: a 3D scene drawn in a hand-made 5×7 pixel font, in
-four flat colours, with contour strokes, white marker clusters and tumbling
-glyph particles. Output is a seamless 1080×1080 mp4 loop plus a webp poster,
-ready for `cover:` / `coverVideo:`.
+Animated glyph-art loops: a 3D scene drawn as a grid of pixel glyphs in four
+flat colours, its bodies filled with words, with contour strokes, white
+marker clusters, text ribbons laid in true perspective and tumbling glyph
+particles. Output is a seamless 1080×1080 mp4 loop plus a webp poster (and
+optionally a GIF), ready for `cover:` / `coverVideo:`.
 
 Needs Python 3 with `numpy` and `Pillow` (`pip install -r requirements.txt`), plus `ffmpeg`.
 
@@ -11,7 +12,65 @@ Needs Python 3 with `numpy` and `Pillow` (`pip install -r requirements.txt`), pl
 python3 dancer.py motions/05_20.bvh                 # -> out/dancer.mp4 + .webp
 python3 dancer.py motions/05_20.bvh --name x --gif  # also write a GIF
 python3 head.py                                     # the procedural bust
+python3 twin.py --gif                               # one of the idea pieces below
 ```
+
+## Glyphs
+
+Two glyph sets, picked per piece (`font.use()` or `GLYPHANIM_GLYPHS`):
+
+- **big**: 10×10 cells, letters rasterised without anti-aliasing from a bold
+  slab-serif monospace at 13 px (Courier New Bold if installed, else a free
+  Courier clone: Nimbus Mono PS, FreeMono or Liberation Mono; or set
+  `GLYPHANIM_FONT` to any .ttf/.otf). 54×54 cells at 2× = 1080 px. For words
+  you read.
+- **small**: the hand-drawn 5×7 set in 6×8 cells, for fine grids where the
+  figure's shape is the picture.
+
+Both cover Latin, digits, the full Mongolian Cyrillic alphabet (Ө, Ү) and the
+symbols the style uses; blocks, diamonds, dots, reticle corners and line
+pieces are drawn on the pixel grid. No font file is shipped.
+
+## Idea pieces
+
+Mocap figures with props, each built around one idea (`figure.py` has the
+shared pieces: `Motion`, `Body`, `Material`, `FigureScene`, two-bone IK):
+
+| script | idea |
+| --- | --- |
+| `twin.py` | a person (ХҮН) and their mirrored copy (ХУУЛБАР) a moment ahead of them; ТААМАГ ("guess") arcs over the glass into the person's head |
+| `sisyphus.py` | a figure pushing a boulder up a slope that slides back under them; ДАХИН ("again") turns round the boulder |
+| `reader.py` | a seated reader; НОМ ("book") flows from the book into the face and ИНТЕРНЕТ+ХИЙМЭЛ ОЮУН spirals out of the back of the head |
+| `balance.py` | tai chi, filled with ТЭНЦЭЛ; each hand trails its half of арга билиг as a ribbon along the path it just took |
+
+Their clips are fetched on first run into `motions/cache/`.
+
+Ribbons: a scene's `ribbons(frame)` returns `engine.Quad`s; `engine.ribbon()`
+lays text along any 3D polyline (a Bézier, a circle, a hand's recent path
+from `FigureScene.trail()`), scrolling loop-safely. Each glyph is mapped
+through its quad's homography, so it foreshortens and reads mirrored from
+behind, and is hidden where the body is in front.
+
+## From a prompt
+
+Describe a motion; `make.py` finds the closest of the ~2,500 described clips
+in the CMU motion-capture library, downloads it (cached in `motions/cache/`,
+not committed) and renders a figure in small glyphs, its body filled with
+your word.
+
+```bash
+python3 make.py 'someone doing a cartwheel "ДУГУЙ"' --gif     # word in quotes
+python3 make.py "drunk walk" --word СОГТУУ --size fine --gif
+python3 make.py "boxing" --list                               # see the matches
+python3 make.py "boxing" --pick 3 --gif                       # take the 4th
+```
+
+- `--size fine` (180×135 tiny cells: the shape is the picture), `medium`
+  (90×67, default), `big` (54×54 bold serif, readable words).
+- `--colors neon|magenta|cyan|green|white`; `--yaw DEG`, or say "side view",
+  "from behind" or "front" in the prompt.
+- Clips that travel (walks, runs, cartwheels) are kept in place,
+  treadmill-style. Output goes to `out/<clip>-<word>.{mp4,gif,webp}`.
 
 ## Natural motion: motion capture
 
@@ -26,6 +85,9 @@ there lists every motion, for example `05_*` (modern dance), `13_*`/`16_*`
 curl -LO https://raw.githubusercontent.com/meshula/cmu-mocap/master/data/005/05_07.bvh
 python3 dancer.py 05_07.bvh --name pirouette
 ```
+
+In code, `mocap.motion_file("05_07")` does the same: it returns the clip
+from `motions/` if it is there, else downloads it once into `motions/cache/`.
 
 The loop is picked automatically. `mocap.best_loop` scores every 3–4.8 s
 window on how well its last pose meets its first, and on how much the hands,
@@ -45,9 +107,11 @@ coverVideo: cover_mp4/mp4/<name>.mp4
 
 | file | role |
 | --- | --- |
-| `font.py` | the bitmap font (Latin, digits, all Mongolian Cyrillic, symbols) and the edge-to-edge line pieces that contours are drawn with |
-| `engine.py` | ray-marches the scene at the grid's resolution (3×3 rays per cell), reduces that to per-cell coverage, depth, light and material, then composes glyphs, contour strokes, markers and particles, and encodes |
-| `mocap.py` | BVH reader, forward kinematics, loop search and seam blend |
+| `font.py` | the two glyph sets (see Glyphs) and the edge-to-edge line pieces that contours are drawn with |
+| `engine.py` | ray-marches the scene at the grid's resolution (a few rays per cell), reduces that to per-cell coverage, depth, light and material, then composes glyphs, contour strokes, markers, text ribbons and particles, and encodes in parallel |
+| `mocap.py` | BVH reader, forward kinematics, loop search, seam blend, and the CMU clip downloader |
+| `figure.py` | mocap figures as distance fields, word-filled materials, and the base scene the idea pieces and `make.py` build on |
+| `make.py` | prompt → clip search → figure render |
 | `dancer.py` | mocap-driven figure: tapered limbs on the skeleton, coloured by part; hands and feet shed glyphs when they move fast |
 | `head.py` | a procedural scene: the distance field, how light maps to glyphs and colours, where markers sit, and how particles are born and move |
 
@@ -71,5 +135,6 @@ Changing the word: edit `WORD` / `STREAM` in the scene. Any character in
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The motion clips in `motions/` come from the CMU
-Motion Capture Database, which may be used freely (see `motions/README.md`).
+MIT, see [LICENSE](LICENSE). The motion clips in `motions/` (and those
+downloaded into `motions/cache/`) come from the CMU Motion Capture Database,
+which may be used freely (see `motions/README.md`).
